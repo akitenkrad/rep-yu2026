@@ -67,4 +67,4 @@ cargo test
 
 ## License
 
-MIT. Official prompts and task metadata retain their upstream provenance and terms.
+MIT. Material taken from the official code and from WebShop keeps its own copyright notices; see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
