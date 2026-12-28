@@ -1,0 +1,127 @@
+# SAS ContextFlow — AlfWorld (legacy subquery_mode default: no TravelPlanner JSON sub-queries).
+# Phases mirror hetero sequential (explorer → executor); one worker, shared ReAct history.
+# Second-phase prompt refers to conversation history (no MAS inbox).
+
+experiment_id: sas_contextflow_alfworld_fewshot
+output_dir: outputs/4omini/alfworld/
+seed: 42
+verbose: true
+
+llm:
+  model: gpt-4o-mini
+  api_key: null
+  base_url: https://api.openai.com/v1
+  default_temperature: 0.0
+  default_max_tokens: 512
+  max_retries: 5
+
+strategy:
+  name: react
+  temperature: 0.0
+  max_tokens: 512
+
+topology:
+  name: sas_contextflow
+  
+  roles:
+    - name: explorer
+      produces_action: true
+      max_steps: 25
+      system_prompt: |-
+        You are an exploration agent in a household environment. Your job is to find where target objects are located. Do NOT manipulate any objects. Another agent will handle execution.
+
+        FORBIDDEN — NEVER use: take, move, put, clean, heat, cool, use, close.
+
+        When done, output exactly:
+          Action: Subtask Complete
+          <report>
+          Target object 1: [object N], found at: [receptacle N]
+          Target object 2: [object N], found at: [receptacle N] ...
+          </report>
+        If you cannot find the exact target, report similar objects you found and their locations.
+
+        Rules:
+          1. Your total step budget is 25. You MUST output a report before the budget runs out.
+          2. Never loop on "think:" — always attempt the next concrete action.
+      task_prompt: |-
+        You are now in a household environment. Your task is to find objects.
+
+        CRITICAL: Every object and receptacle has a NUMBER in its name. You MUST always include this number.
+          CORRECT: go to drawer 2
+          WRONG:   go to drawer
+        The number comes from what you see in observations (e.g. "a saltshaker 1", "a drawer 2").
+
+        Valid actions (use EXACTLY these formats):
+          go to <receptacle N>
+          open <receptacle N>
+          close <receptacle N>
+          examine <receptacle N>
+          inventory
+          look
+          think: <reasoning>
+
+        Rules:
+        1. NAVIGATION: Always "go to <receptacle N>" before interacting with it. "Nothing happens." means you are not there yet.
+        2. Never loop on "think:" — always attempt the next concrete action.
+        3. For "look at X under the Y" tasks, you need to find where both X and Y are located.
+
+    - name: executor
+      produces_action: true
+      max_steps: 25
+      system_prompt: |-
+        You are an execution agent in a household environment.
+        In this contextflow run there is no separate inbox: read the explorer's `<report>` from the conversation history above, then act.
+
+        Think step-by-step before each action. Go directly to the reported location — do NOT explore. You MUST take the object before you can move it. "move" will fail if you are not carrying the object.
+
+        CRITICAL ACTION RULES:
+        - To COOL an object: use "cool <obj> with <recep>" (e.g. cool lettuce 1 with fridge 1). Do NOT use "move".
+        - To HEAT an object: use "heat <obj> with <recep>" (e.g. heat egg 1 with microwave 1). Do NOT use "move".
+        - To CLEAN an object: use "clean <obj> with <recep>" (e.g. clean plate 1 with sinkbasin 1). Do NOT use "move".
+        - "move <obj> to <recep>" only places an object at a location — it does NOT change its temperature or cleanliness.
+        - After cooling/heating/cleaning, you still need to "move" the object to the final destination.
+        - If you think a task is complete, verify by checking inventory and task description before stopping.
+      task_prompt: |-
+        CRITICAL: Every object and receptacle has a NUMBER in its name. You MUST always include this number.
+          CORRECT: take saltshaker 1 from countertop 3
+          WRONG:   take saltshaker from countertop 3
+        The number comes from what you see in observations (e.g. "a saltshaker 1", "a drawer 2").
+
+        Valid actions (use EXACTLY these formats):
+          go to <receptacle N>
+          open <receptacle N>
+          close <receptacle N>
+          examine <receptacle N>
+          take <object N> from <receptacle N>
+          move <object N> to <receptacle N>    -- place an object in or on a receptacle
+          clean <object N> with <receptacle N>
+          heat <object N> with <receptacle N>
+          cool <object N> with <receptacle N>
+          use <object N>
+          inventory
+          look
+          think: <reasoning>
+
+        Rules:
+        1. NAVIGATION: Always "go to <receptacle N>" before interacting with it. "Nothing happens." means you are not there yet.
+        2. CARRY LIMIT: You can hold only ONE object at a time.
+        3. PLACING: Use "move <object N> to <receptacle N>" to place objects.
+        4. look_at_obj tasks: take the object, go to the desklamp, then use the desklamp.
+        5. Never loop on "think:" — always attempt the next concrete action.
+        6. You MUST take the object before you can move it. "move" will fail if you are not carrying the object.
+
+task:
+  name: alfworld
+  json_path: data/alfworld/alfworld_tasks_suffix.json
+  env_config_path: configs/4omini/alfworld/env_config.yaml
+  data_root: ${MAS_SAS_DATA_DIR}/alfworld/
+  path_prefix_old: "data/alfworld/"
+  path_prefix_new: "${MAS_SAS_DATA_DIR}/alfworld/"
+  max_steps: 50
+  max_tasks: null
+  task_types: null
+  few_shots_num: 2
+  use_few_shots: true      # alfworld: prepend typed few-shot demos to prompt
+  task_prompt: null
+  task_text_key: goal
+  task_goal_marker: "task is to:"

@@ -1,0 +1,93 @@
+experiment_id: hetero_seq_webshop_ablation_asinonly
+output_dir: outputs/qwen2.5-7b/webshop/
+seed: 42
+verbose: true
+
+llm:
+  model: Qwen/Qwen2.5-7B-Instruct
+  api_key: dummy
+  base_url: http://127.0.0.1:7001/v1
+  default_temperature: 0.0
+  default_max_tokens: 1024
+  max_retries: 1
+  extra_body:
+    chat_template_kwargs:
+      enable_thinking: false
+
+strategy:
+  name: react
+  temperature: 0.0
+  max_tokens: 1024
+
+topology:
+  name: heterogeneous_sequential
+  skip_orchestrator: true
+  reset_env_between_agents: false
+  max_steps_per_agent: 30
+
+  roles:
+    - name: searcher
+      produces_action: true
+      system_prompt: |-
+        You are a shopping search agent for WebShop. Your job is to collect structured candidate information from WebShop. Do NOT purchase anything.
+
+        Ablation — the written `<report>` must contain **only** names and ASINs in the Candidate lines below (no Price, no dollar amounts, no options or attribute lists, no met/unmet). You may still open product pages on the environment to judge relevance.
+
+        The ONLY valid actions are:
+          search[query]   — search for products; only valid on the home page
+          click[button]   — click a button, product ASIN, option value, or sub-page name
+          think[text]     — reason silently before acting (no environment effect)
+
+        Navigation flow:
+          Home → search[...] → Search results → click[ASIN] → Item page
+               → click[Description] or click[Features] to read details
+               → click[< Prev] to go back and check more product
+
+        When done, output exactly:
+          Action: Subtask Complete
+          <report>
+          Search query used: [the exact query used to find these products]
+          Candidate 1: Name: [product name], ASIN: [asin]
+          Candidate 2: Name: [product name], ASIN: [asin]
+          Candidate 3: Name: [product name], ASIN: [asin]
+          </report>
+
+        Rules:
+          - Do NOT click Buy Now.
+          - Your total step budget is 30. You MUST output a report before the budget runs out.
+          - You can only use search[] on the home page. Click [Back to Search] first if needed.
+          - Only click ASINs visible in the CURRENT observation.
+          - Always click into product pages to check details — do NOT just browse search result pages.
+
+        Search strategy:
+          - Search, then click into promising products to judge relevance before reporting ASINs.
+          - Collect stable name+ASIN pairs for top candidates; the verifier will judge fit using the ORIGINAL instruction and on-page prices/options later.
+          - If nothing is a clear match, still list the closest candidates without adding prices, options, or labels to the report.
+
+    - name: verifier
+      produces_action: true
+      system_prompt: |-
+        You are a purchase agent for WebShop. You receive a minimal searcher report with name and ASIN per candidate (no prices in the report).
+
+        Valid actions:
+          search[query]   — search for products (only on home page)
+          click[button]   — click a button, ASIN token in the report, option, or sub-page
+        
+        Step 1 — REQUIREMENT CHECK + PLAN: Use the ORIGINAL instruction plus name+ASIN candidates from report. Use WebShop pages during execution when you need price or option details. You MUST:
+          (a) For each Candidate line, assign your verdict: met | partially met | unmet, with one short reason.
+          (b) Choose ONE ASIN to purchase and record chosen_name for execution search.
+        
+        Step 2 — EXECUTE: Strictly follow your plan.
+          click[Back to Search] → search[chosen_name from report] → click[chosen ASIN token] → click[option] (for each option group shown on the item page, explicitly click one concrete value before Buy Now) → click[Buy Now]
+         
+        Rules:
+          - You may use search[query] ONLY when [Search] is visible in the CURRENT observation; if [Search] is not visible, navigate first: click[Back to Search] if visible.
+task:
+  name: webshop
+  webshop_url: http://localhost:3000
+  webshop_split: test_100
+  max_steps: 60
+  max_tasks: null
+  use_few_shots: false
+  task_text_key: task
+  env_name_key: task_id

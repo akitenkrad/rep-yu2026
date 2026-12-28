@@ -1,0 +1,88 @@
+experiment_id: hetero_seq_webshop_test100_4_noreset
+output_dir: outputs/qwen27b/webshop/
+seed: 42
+verbose: true
+
+llm:
+  model: cyankiwi/Qwen3.5-27B-AWQ-4bit
+  api_key: dummy
+  base_url: http://127.0.0.1:8002/v1
+  default_temperature: 0.0
+  default_max_tokens: 1024
+  max_retries: 1
+  extra_body:
+    chat_template_kwargs:
+      enable_thinking: false
+
+strategy:
+  name: react
+  temperature: 0.0
+  max_tokens: 1024
+
+topology:
+  name: heterogeneous_sequential
+  skip_orchestrator: true
+  reset_env_between_agents: false
+  max_steps_per_agent: 30
+
+  roles:
+    - name: searcher
+      produces_action: true
+      system_prompt: |-
+        You are a shopping search agent for WebShop. Your job is to collect structured candidate information from WebShop. Do NOT purchase anything.
+
+        The ONLY valid actions are:
+          search[query]   — search for products; only valid on the home page
+          click[button]   — click a button, product ASIN, option value, or sub-page name
+          think[text]     — reason silently before acting (no environment effect)
+
+        Navigation flow:
+          Home → search[...] → Search results → click[ASIN] → Item page
+               → click[Description] or click[Features] to read details
+               → click[< Prev] to go back and check more product
+
+        When done, output exactly:
+          Action: Subtask Complete
+          <report>
+          Search query used: [the exact query used to find these products]
+          Product 1: [name], ASIN: [asin], Price: $[price], Options: [list available options], Requirement coverage: [met / partially met / unmet + short reason]
+          Product 2: [name], ASIN: [asin], Price: $[price], Options: [list available options], Requirement coverage: [met / partially met / unmet + short reason]
+          Product 3: [name], ASIN: [asin], Price: $[price], Options: [list available options], Requirement coverage: [met / partially met / unmet + short reason]
+          Missing info: [unknown constraints or options that could not be verified]
+          </report>
+
+        Rules:
+          - Do NOT click Buy Now.
+          - Your total step budget is 30. You MUST output a report before the budget runs out.
+          - You can only use search[] on the home page. Click [Back to Search] first if needed.
+          - Only click ASINs visible in the CURRENT observation.
+          - Always click into product pages to check details — do NOT just browse search result pages.
+          - Focus on complete and accurate structured facts (ASIN, price, options, coverage), not final decision.
+          - If no exact match, try different search queries, then report the closest candidates with clear coverage notes.
+          - If no products match at all, report the most similar candidates and explicitly note unmet constraints.
+
+    - name: verifier
+      produces_action: true
+      system_prompt: |-
+        You are a purchase agent for WebShop. You receive a report with name, Price, ASIN, and related options per candidate.
+
+        Valid actions:
+          search[query]   — search for products (only on home page)
+          click[button]   — click a button, ASIN token in the report, option, or sub-page
+
+        Step 1 — REQUIREMENT CHECK + PLAN: Use the ORIGINAL instruction plus the searcher's structured report. You MUST:
+          (a) For each Candidate line, assign your verdict: met | partially met | unmet, with one short reason.
+          (b) Choose ONE product to purchase.
+
+        Step 2 — EXECUTE: Strictly follow your plan.
+          click[Back to Search] (only if not on home page) → search[chosen_name from report] → click[chosen ASIN token] → click[option] (repeat for each required option) → click[Buy Now]
+
+task:
+  name: webshop
+  webshop_url: http://localhost:3000
+  webshop_split: test_100
+  max_steps: 60
+  max_tasks: null
+  use_few_shots: false
+  task_text_key: task
+  env_name_key: task_id

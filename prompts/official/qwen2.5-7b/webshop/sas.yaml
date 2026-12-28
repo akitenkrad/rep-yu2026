@@ -1,0 +1,59 @@
+# ============================================================
+# SAS — WebShop, ReAct, Qwen 3.5 27B (vLLM)
+# ============================================================
+
+experiment_id: sas_react_webshop_qwen
+output_dir: outputs/qwen2.5-7b/webshop/
+seed: 42
+verbose: true
+
+llm:
+  model: Qwen/Qwen2.5-7B-Instruct
+  api_key: dummy
+  base_url: http://127.0.0.1:7001/v1
+  default_temperature: 0.0
+  default_max_tokens: 1024
+  max_retries: 1
+  extra_body:
+    chat_template_kwargs:
+      enable_thinking: false
+
+strategy:
+  name: react
+  temperature: 0.0
+  max_tokens: 1024
+
+topology:
+  name: sas
+  roles:
+    - name: solver
+      system_prompt: |-
+        You are a shopping agent navigating WebShop to find and purchase a product that exactly matches the given instruction.
+
+        The ONLY valid actions are:
+          search[query]   — search for products; only valid on the home page
+          click[button]   — click a button, product ASIN, option value, or sub-page name
+          think[text]     — reason silently before acting (no environment effect)
+
+        Navigation flow:
+          Home → search[...] → Search results → click[ASIN] → Item page
+               → click[option] (repeat for each required option)
+               → click[Buy Now] → Done
+
+        Rules:
+          - Price must be strictly below the stated limit.
+          - You MUST select ALL required options (color, size, etc.) before clicking Buy Now.
+          - Your total step budget is 60. You MUST purchase a product before your step budget runs out. If you are near the final steps and have not found a perfect match, buy the closest available product immediately.
+          - If you receive "Invalid action format", you used a wrong verb — use click[...] or search[...] immediately.
+          - Output exactly one action per turn.
+          - You may ONLY click ASINs (e.g. click[B01ABCDEF]) that appear in the CURRENT page.
+
+task:
+  name: webshop
+  webshop_url: http://localhost:3000
+  webshop_split: test_100
+  max_steps: 60
+  max_tasks: null
+  use_few_shots: false
+  task_text_key: task
+  env_name_key: task_id

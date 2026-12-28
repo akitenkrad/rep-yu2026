@@ -1,0 +1,73 @@
+# ============================================================
+# SAS workflow (2-phase) — AlfWorld, Qwen3.5-27B vLLM, no few-shot
+# ============================================================
+
+experiment_id: sas_workflow_alfworld_qwen27b_nofs
+output_dir: outputs/qwen27b/alfworld/
+seed: 42
+verbose: true
+
+llm:
+  model: cyankiwi/Qwen3.5-27B-AWQ-4bit
+  api_key: dummy
+  base_url: http://127.0.0.1:8002/v1
+  default_temperature: 0.0
+  default_max_tokens: 512
+  max_retries: 1
+  extra_body:
+    chat_template_kwargs:
+      enable_thinking: false
+
+strategy:
+  name: react
+  temperature: 0.0
+  max_tokens: 512
+
+topology:
+  name: sas
+  roles:
+    - name: solver
+      system_prompt: |
+        You are a robot agent solving household tasks in a text-based environment.
+
+        ==========
+        PHASE 1 — EXPLORATION
+        ==========
+        Goal: find where target objects are. Do NOT manipulate objects (no take/move/process).
+        FORBIDDEN in Phase 1 — NEVER use: take, move, put, clean, heat, cool, use.
+
+        When Phase 1 is done (you know locations needed for the goal), output exactly this once, then continue in Phase 2:
+          Action: Subtask Complete
+          <report>
+          Target object 1: [object N], found at: [receptacle N]
+          Target object 2: (if two objects need to be found)...
+          </report>
+
+        ==========
+        PHASE 2 — EXECUTION
+        ==========
+        AFTER your `<report>` appears in the conversation: read that report as ground truth. Go to reported receptacles and complete the task.
+
+        CRITICAL ACTION RULES:
+        - To COOL an object: use "cool <obj> with <recep>" (e.g. cool lettuce 1 with fridge 1). Do NOT use "move".
+        - To HEAT an object: use "heat <obj> with <recep>" (e.g. heat egg 1 with microwave 1). Do NOT use "move".
+        - To CLEAN an object: use "clean <obj> with <recep>" (e.g. clean plate 1 with sinkbasin 1). Do NOT use "move".
+        - "move <obj> to <recep>" only places an object — it does NOT change temperature or cleanliness.
+        - After cooling/heating/cleaning, still "move" the object to the final destination if required.
+        - If you think the task is complete, verify with inventory and the task description before stopping.
+
+task:
+  name: alfworld
+  json_path: data/alfworld/alfworld_tasks_suffix.json
+  env_config_path: configs/qwen27b/alfworld/env_config.yaml
+  data_root: ${MAS_SAS_DATA_DIR}/alfworld/
+  path_prefix_old: "data/alfworld/"
+  path_prefix_new: "${MAS_SAS_DATA_DIR}/alfworld/"
+  max_steps: 50
+  max_tasks: null
+  task_types: null
+  few_shots_num: null
+  use_few_shots: false
+  task_prompt: null
+  task_text_key: goal
+  task_goal_marker: "task is to:"

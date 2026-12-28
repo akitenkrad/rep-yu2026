@@ -1,0 +1,101 @@
+[metrics."success_rate"]
+meaning = "Fraction of completed evaluation tasks for which the environment reported success; execution errors are excluded"
+unit = "ratio"
+direction = "up"
+range = [0.0, 1.0]
+
+[metrics."mean_reward"]
+meaning = "Mean of each completed task's highest environment-provided reward"
+unit = "ratio"
+direction = "up"
+range = [0.0, 1.0]
+
+[metrics."n_execution_errors"]
+meaning = "Tasks excluded from evaluation because execution failed"
+unit = "count"
+direction = "down"
+
+[metrics."n_ctx_overflow"]
+meaning = "LLM requests rejected because the context window was exhausted"
+unit = "count"
+direction = "down"
+
+[metrics."n_truncated"]
+meaning = "LLM responses stopped at the configured output-token limit"
+unit = "count"
+direction = "down"
+
+[metrics."n_completed"]
+meaning = "Evaluation tasks that reached a normal episode result"
+unit = "count"
+direction = "up"
+
+[metrics."n_attempted"]
+meaning = "Evaluation tasks whose environment setup was started"
+unit = "count"
+direction = "up"
+
+[metrics."tokens_in"]
+meaning = "Prompt tokens reported across all LLM calls, including cache hits"
+unit = "token"
+direction = "down"
+
+[metrics."tokens_out"]
+meaning = "Completion tokens reported across all LLM calls, including cache hits"
+unit = "token"
+direction = "down"
+
+[metrics."n_cache_hits"]
+meaning = "LLM calls served from the local response cache"
+unit = "count"
+direction = "down"
+
+[metrics."cost_usd"]
+meaning = "Incremental paid-provider cost incurred by uncached responses in this execution"
+unit = "USD"
+direction = "down"
+
+[parameters."/condition"]
+meaning = "Benchmark, protocol, and the seven independently configurable D1-D6 and D8 factors"
+
+[parameters."/prompt_set"]
+meaning = "Version of the official model-specific prompt text, independent of the selected model"
+
+[parameters."/fewshot"]
+meaning = "Whether two official typed ALFWorld demonstrations are injected"
+
+[parameters."/model"]
+meaning = "Model identifier sent to the selected provider"
+
+[parameters."/model_digest"]
+meaning = "Immutable Ollama model digest when the provider exposes one"
+
+[parameters."/provider"]
+meaning = "LLM connection endpoint family; Ollama is local and the other values are paid APIs"
+
+[parameters."/repeat_index"]
+meaning = "Independent repetition index included in the response-cache identity"
+
+[parameters."/partial"]
+meaning = "True when the task selection made at run start excludes any official evaluation task"
+
+[parameters."/selected_positions"]
+meaning = "Zero-based official task positions selected for this run, in execution order"
+
+[parameters."/webshop_goals_sha256"]
+meaning = "SHA-256 of data/webshop/state/goals.json when present for a WebShop run, or null"
+
+[parameters."/anthropic_max_tokens"]
+meaning = "Claude output budget including hidden reasoning tokens; not paper-equivalent"
+unit = "token"
+
+[parameters."/effort"]
+meaning = "Claude reasoning-effort setting; not paper-equivalent"
+
+[parameters."/price_in"]
+meaning = "Explicit OpenAI input price per million tokens"
+unit = "USD/million token"
+
+[parameters."/price_out"]
+meaning = "Explicit OpenAI output price per million tokens"
+unit = "USD/million token"

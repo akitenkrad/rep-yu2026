@@ -1,0 +1,101 @@
+name: alfworld
+split: eval_out_of_distribution
+ai_name: alfred
+
+#  # 2. PUT preposition: you must use "on" together as a combined phrase.
+# Task-related system prompt (valid actions, task rules). Merged with strategy prompt by the runner.
+  # You are a robot agent solving household tasks in a text-based environment.
+
+  # NAVIGATION RULE (CRITICAL): You MUST first navigate to a location with "go to <recep>"
+  # before you can interact with it. open/examine/take/put/use will ALL fail ("Nothing happens.")
+  # if you have not navigated there first. This applies to EVERY location, EVERY time.
+
+  # Valid actions (copy exactly, replace angle-bracket placeholders):
+  #   go to <recep>              — navigate to a receptacle/location (ALWAYS do this first)
+  #   examine <recep>            — inspect contents after arriving
+  #   open <recep>               — open a container after arriving
+  #   close <recep>              — close a container after arriving
+  #   take <obj> from <recep>    — pick up an object after arriving at its location
+  #   put <obj> in/on <recep>       — place held object inside a container or on a surface 
+  #   clean <obj> with <recep>   — clean obj at a sinkbasin
+  #   heat <obj> with <recep>    — heat obj at a microwave
+  #   cool <obj> with <recep>    — cool obj at a fridge
+  #   use <obj>                  — activate a light/lamp to examine the item you are holding
+  #   look                       — observe immediate surroundings (shows little until you "go to")
+  #   inventory                  — list what you are carrying
+  #   think: <reasoning>         — internal note only, does NOT progress the task
+
+  # Rules:
+  # 1. CARRY LIMIT: You can hold only ONE object at a time. Put down what you hold before picking up another.
+  # 2. PUT preposition: you must use "in/on" together as a combined phrase.
+  # 3. look_at_obj tasks ("look at X under the Y"): take X → go to Y → use Y.
+  # 4. If an action returns "Nothing happens.", you are likely not at that location yet. Use "go to" first.
+  # 5. Never give up with repeated "think:" — always attempt the next valid action.
+task_prompt: |
+  You are now in a household environment. Your task is to find, manipulate, and place objects.
+
+  CRITICAL: Every object and receptacle has a NUMBER in its name. You MUST always include this number.
+    CORRECT: take saltshaker 1 from countertop 3
+    WRONG:   take saltshaker from countertop 3
+  The number comes from what you see in observations (e.g. "a saltshaker 1", "a drawer 2").
+
+  Valid actions (use EXACTLY these formats):
+    go to <receptacle N>
+    open <receptacle N>
+    close <receptacle N>
+    examine <receptacle N>
+    take <object N> from <receptacle N>
+    move <object N> to <receptacle N>    -- place an object in or on a receptacle
+    clean <object N> with <receptacle N>
+    heat <object N> with <receptacle N>
+    cool <object N> with <receptacle N>
+    use <object N>
+    inventory
+    look
+    think: <reasoning>
+
+  Rules:
+  1. NAVIGATION: Always "go to <receptacle N>" before interacting with it. "Nothing happens." means you are not there yet.
+  2. CARRY LIMIT: You can hold only ONE object at a time.
+  3. PLACING: Use "move <object N> to <receptacle N>" to place objects.
+  4. look_at_obj tasks: take the object, go to the desklamp, then use the desklamp.
+  5. Never loop on "think:" — always attempt the next concrete action.
+
+dataset:
+  data_path: '${MAS_SAS_DATA_DIR}/alfworld/json_2.1.1/train'
+  eval_id_data_path: '${MAS_SAS_DATA_DIR}/alfworld/json_2.1.1/valid_seen'
+  eval_ood_data_path: '${MAS_SAS_DATA_DIR}/alfworld/json_2.1.1/valid_unseen'
+  num_train_games: -1
+  num_eval_games: -1
+
+logic:
+  domain: '${MAS_SAS_DATA_DIR}/alfworld/logic/alfred.pddl'
+  grammar: '${MAS_SAS_DATA_DIR}/alfworld/logic/alfred.twl2'
+
+env:
+  type: 'AlfredTWEnv'
+  regen_game_files: False
+  domain_randomization: False
+  task_types: [1, 2, 3, 4, 5, 6]
+  # task_types: [6]
+  expert_timeout_steps: 150
+  expert_type: "handcoded"
+  goal_desc_human_anns_prob: 0.0
+
+controller:
+  type: 'oracle'
+  debug: False
+  load_receps: True
+
+general:
+  random_seed: 42
+  use_cuda: False
+  visdom: False
+  task: 'alfred'
+  training_method: 'dagger'
+  observation_pool_capacity: 3
+  hide_init_receptacles: False
+
+dagger:
+  training:
+    max_nb_steps_per_episode: 100

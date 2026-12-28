@@ -1,0 +1,2 @@
+# Keep repository formatting independent of a contributor's global rustfmt settings.
+max_width = 100

@@ -1,0 +1,12 @@
+.claude/
+/target/
+results/
+.llm_cache/
+data/
+.venv/
+__pycache__/
+*.pyc
+.env
+thoughts/
+.test-radar/
+.DS_Store
