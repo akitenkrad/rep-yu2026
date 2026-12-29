@@ -1,5 +1,5 @@
 mod contextflow;
-mod mas;
+pub(crate) mod mas;
 mod sas;
 
 use serde::{Deserialize, Serialize};

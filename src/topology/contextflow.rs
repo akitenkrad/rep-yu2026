@@ -1,4 +1,4 @@
-use crate::config::{Condition, FewshotInjection};
+use crate::config::{Condition, EnvBetween, FewshotInjection};
 use crate::env::Env;
 use crate::llm::{ChatClient, ChatRequest, LlmError};
 use crate::prompts::OfficialConfig;
@@ -22,13 +22,28 @@ pub async fn run<C: ChatClient + Send, E: Env + Send, F: FnMut(EpisodeProgress)>
     let mut n_llm_calls = 0;
     let mut n_env_steps = 0;
     let mut cost_usd = 0.0;
-    let (task, mut observation) = match env_reset(env).await {
+    let (mut task, mut observation) = match env_reset(env).await {
         Ok(value) => value,
         Err(error) => return Ok(execution_error(env, traces, Vec::new(), n_llm_calls, error)),
     };
-    let mut history = Vec::new();
+    let mut history: Vec<HistoryEntry> = Vec::new();
     let mut terminal = false;
     for (stage, role) in config.topology.roles.iter().enumerate() {
+        if stage > 0 && condition.factors.env_between == EnvBetween::Reset {
+            match env_reset(env).await {
+                Ok((reset_task, reset_observation)) => {
+                    task = reset_task;
+                    observation = reset_observation;
+                    if let Some(last) = history.last_mut() {
+                        last.observation_out.push_str("\n\n");
+                        last.observation_out.push_str(&observation);
+                    }
+                }
+                Err(error) => {
+                    return Ok(execution_error(env, traces, Vec::new(), n_llm_calls, error));
+                }
+            }
+        }
         let budget = role.max_steps.max(1);
         for step in 0..budget {
             progress(EpisodeProgress {

@@ -3,7 +3,7 @@ use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
 
 use csv::Writer;
-use runvault::{Dataset, Llm, Origin, Replication, Run, RunOptions, Target, Work};
+use runvault::{Dataset, Lineage, Llm, Origin, Replication, Run, RunOptions, Target, Work};
 use serde::{Deserialize, Serialize};
 
 use crate::config::{Benchmark, Condition, PromptSet, Protocol};
@@ -44,6 +44,13 @@ pub struct Recorder {
     tasks: Writer<File>,
 }
 
+#[derive(Debug, Clone, Default)]
+pub struct RunControl {
+    pub lineage: Option<Lineage>,
+    pub sweep_point: Option<(u64, u64)>,
+    pub label: Option<String>,
+}
+
 pub struct FinalMetrics {
     pub success_rate: Option<f64>,
     pub mean_reward: Option<f64>,
@@ -60,13 +67,26 @@ pub struct FinalMetrics {
 
 impl Recorder {
     pub fn start(parameters: &RunParameters<'_>, scratch: bool) -> anyhow::Result<Self> {
+        Self::start_with_control(parameters, scratch, &RunControl::default())
+    }
+
+    pub fn start_with_control(
+        parameters: &RunParameters<'_>,
+        scratch: bool,
+        control: &RunControl,
+    ) -> anyhow::Result<Self> {
         let mut work = Work::arxiv("2607.16133")
             .title("When Do Multi-Agent Systems Help? An Information Bottleneck Perspective")
             .year(2026)
             .source_version("arXiv v2");
         work.paper_id = Some("P00004577".to_owned());
+        let (target_id, target_label) = match parameters.condition.protocol {
+            Protocol::SasPlan => ("table-3", "Table 3"),
+            Protocol::MasRelayInsufficient => ("table-4", "Table 4"),
+            Protocol::Sas | Protocol::Contextflow | Protocol::Mas => ("table-9", "Table 9"),
+        };
         let replication = Replication::new(work)
-            .target(Target::table("table-9", "Table 9"))
+            .target(Target::table(target_id, target_label))
             .obsidian_note("研究/98_論文レポート/80-再現実験/P00004577/設計書.md");
         let dataset = match parameters.condition.benchmark {
             Benchmark::Alfworld => Dataset::eval("alfworld")
@@ -90,7 +110,7 @@ impl Recorder {
             .current_dir(root)
             .output()
             .is_ok_and(|output| output.status.success());
-        let options = RunOptions::new("yu2026", "run")
+        let mut options = RunOptions::new("yu2026", "run")
             .repo_id("rep-yu2026")
             .domain("nlp")
             .repo_root(root)
@@ -100,6 +120,15 @@ impl Recorder {
             .data([dataset])
             .replication(replication)
             .scratch(scratch);
+        if let Some(lineage) = &control.lineage {
+            options = options.lineage(lineage.clone());
+        }
+        if let Some((index, total)) = control.sweep_point {
+            options = options.sweep_point(index, total);
+        }
+        if let Some(label) = &control.label {
+            options = options.label(label);
+        }
         let options = if has_head {
             options
         } else {
@@ -109,7 +138,11 @@ impl Recorder {
         let artifacts = run.dir().join("artifacts");
         fs::create_dir_all(&artifacts)?;
         let episodes = BufWriter::new(File::create(artifacts.join("episodes.jsonl"))?);
-        let mut tasks = Writer::from_path(artifacts.join("tasks.csv"))?;
+        // The header is written explicitly so that a run without tasks still has one;
+        // serde must not write it a second time.
+        let mut tasks = csv::WriterBuilder::new()
+            .has_headers(false)
+            .from_path(artifacts.join("tasks.csv"))?;
         tasks.write_record([
             "task_id",
             "status",

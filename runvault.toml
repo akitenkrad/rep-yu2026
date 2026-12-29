@@ -55,8 +55,115 @@ meaning = "Incremental paid-provider cost incurred by uncached responses in this
 unit = "USD"
 direction = "down"
 
+[[metric_patterns]]
+pattern = "gain.{benchmark}.{comparison}.{metric}"
+meaning = "Paired method difference after averaging repetitions within each task"
+unit = "ratio"
+direction = "up"
+[metric_patterns.axes]
+benchmark = "Evaluation benchmark"
+comparison = "Ordered left-minus-right method comparison"
+metric = "Outcome metric being compared"
+
+[[metric_patterns]]
+pattern = "gain_ci_lower.{benchmark}.{comparison}.{metric}"
+meaning = "Lower endpoint of the paired task-bootstrap 95% confidence interval for a method difference"
+unit = "ratio"
+direction = "none"
+[metric_patterns.axes]
+benchmark = "Evaluation benchmark"
+comparison = "Ordered left-minus-right method comparison"
+metric = "Outcome metric being compared"
+
+[[metric_patterns]]
+pattern = "gain_ci_upper.{benchmark}.{comparison}.{metric}"
+meaning = "Upper endpoint of the paired task-bootstrap 95% confidence interval for a method difference"
+unit = "ratio"
+direction = "none"
+[metric_patterns.axes]
+benchmark = "Evaluation benchmark"
+comparison = "Ordered left-minus-right method comparison"
+metric = "Outcome metric being compared"
+
+[[metric_patterns]]
+pattern = "n_pairs.{benchmark}.{comparison}.{metric}"
+meaning = "Tasks with valid environment results for both methods in a paired comparison"
+unit = "count"
+direction = "up"
+[metric_patterns.axes]
+benchmark = "Evaluation benchmark"
+comparison = "Ordered left-minus-right method comparison"
+metric = "Outcome metric being compared"
+
+[metrics."success_rate_errors_as_failure"]
+meaning = "Fraction of all attempted tasks that succeeded when execution errors are assigned failure"
+unit = "ratio"
+direction = "up"
+range = [0.0, 1.0]
+
+[metrics."report_rate"]
+meaning = "Fraction of tasks whose first stage ended with a non-empty report, with or without the report tags"
+unit = "ratio"
+direction = "up"
+range = [0.0, 1.0]
+
+[metrics."double_purchase_rate"]
+meaning = "Fraction of WebShop tasks with at least two completed Buy Now environment actions"
+unit = "ratio"
+direction = "down"
+range = [0.0, 1.0]
+
+[metrics."upstream_manipulation_rate"]
+meaning = "Fraction of tasks where the first stage sent an officially forbidden manipulation action to the environment"
+unit = "ratio"
+direction = "down"
+range = [0.0, 1.0]
+
+[metrics."relay_restated_rate"]
+meaning = "Fraction of eligible MAS tasks whose second-stage first thought repeats an identifier from the relay"
+unit = "ratio"
+direction = "up"
+range = [0.0, 1.0]
+
+[metrics."relay_restatement_denominator"]
+meaning = "MAS tasks with a non-empty relay containing at least one benchmark identifier"
+unit = "count"
+direction = "up"
+
+[metrics."mean_steps"]
+meaning = "Mean number of recorded agent turns per task, including handoff turns"
+unit = "step"
+direction = "down"
+
+[metrics."budget_exhaustion_rate"]
+meaning = "Fraction of tasks whose LLM call count reached the fixed episode budget"
+unit = "ratio"
+direction = "down"
+range = [0.0, 1.0]
+
 [parameters."/condition"]
 meaning = "Benchmark, protocol, and the seven independently configurable D1-D6 and D8 factors"
+
+[parameters."/condition/factors/relay_visibility"]
+meaning = "Whether a MAS relay is visible only on the first downstream turn or persists in downstream history"
+
+[parameters."/condition/factors/env_between"]
+meaning = "Whether environment state is carried or reset between topology stages"
+
+[parameters."/condition/factors/terminal_scope"]
+meaning = "Whether a terminal environment response ends only the current worker or the whole episode"
+
+[parameters."/condition/factors/history_action"]
+meaning = "Whether topology history stores the raw model action or the environment-processed action"
+
+[parameters."/condition/factors/max_tokens"]
+meaning = "Whether model-specific official output limits are retained or fixed to 512 tokens"
+
+[parameters."/condition/factors/executor_rule6"]
+meaning = "Whether the sixth ALFWorld executor rule is included in the second-stage prompt"
+
+[parameters."/condition/factors/fewshot_injection"]
+meaning = "Whether few-shot examples are injected once, per stage, or per worker"
 
 [parameters."/prompt_set"]
 meaning = "Version of the official model-specific prompt text, independent of the selected model"
@@ -99,3 +206,35 @@ unit = "USD/million token"
 [parameters."/price_out"]
 meaning = "Explicit OpenAI output price per million tokens"
 unit = "USD/million token"
+
+[parameters."/conditions"]
+meaning = "Named X1 sweep conditions selected for sequential execution"
+
+[parameters."/benchmark"]
+meaning = "Benchmark selected for an X1 sweep parent"
+
+[parameters."/repeats"]
+meaning = "Number of independent repeat indices scheduled per condition"
+unit = "count"
+
+[parameters."/results_root"]
+meaning = "Runvault results directory scanned by a report"
+
+[parameters."/from_scratch"]
+meaning = "Whether a report reads only runs below the scratch results subtree"
+
+[parameters."/bench"]
+meaning = "Benchmarks selected for a report"
+
+[parameters."/table"]
+meaning = "Paper table whose conditions and contrasts are reported"
+
+[parameters."/bootstrap"]
+meaning = "Number of paired task bootstrap resamples"
+unit = "count"
+
+[parameters."/seed"]
+meaning = "ChaCha8 seed for deterministic bootstrap resampling"
+
+[parameters."/x1"]
+meaning = "Whether the X1 factor sweep conditions and contrasts are included"

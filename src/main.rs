@@ -2,10 +2,12 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use anyhow::Context;
-use clap::{Args, Parser, Subcommand};
+use clap::{ArgAction, Args, Parser, Subcommand};
+use runvault::{Lineage, Origin, Run, RunOptions};
 use yu2026::config::{
     Benchmark, Condition, EnvBetween, ExecutorRule6, FewshotInjection, HistoryAction,
-    MaxTokensPolicy, PromptSet, Protocol, RelayVisibility, TerminalScope,
+    MaxTokensPolicy, PromptSet, Protocol, RelayVisibility, TerminalScope, default_sweep_labels,
+    sweep_condition,
 };
 use yu2026::env::alfworld::AlfworldBridge;
 use yu2026::env::webshop::{WebshopEnv, sha256_file, verify_fixed_tasks};
@@ -15,9 +17,12 @@ use yu2026::llm::cache::CachedClient;
 use yu2026::llm::ollama::OllamaClient;
 use yu2026::llm::openai::OpenAiClient;
 use yu2026::llm::{ChatClient, ChatRequest, LlmError, Provider, Reply, validate_paid_gate};
+use yu2026::metrics::read_runs;
 use yu2026::progress::ProgressReporter;
 use yu2026::prompts::{OfficialConfig, few_shots, verify_official_files};
-use yu2026::record::{FinalMetrics, Recorder, RunParameters, reference_for};
+use yu2026::record::{FinalMetrics, Recorder, RunControl, RunParameters, reference_for};
+use yu2026::report::{ReportOptions, generate_report};
+use yu2026::runner::{ReproducePlanOptions, reproduction_plan};
 use yu2026::tasks::{
     Task, TaskId, communication_failure_streak, effective_partial, load, select_positions,
 };
@@ -119,6 +124,10 @@ struct SweepArgs {
     bench: Benchmark,
     #[arg(long)]
     model: Option<String>,
+    #[arg(long, value_delimiter = ',')]
+    conditions: Vec<String>,
+    #[arg(long, default_value_t = 1)]
+    repeats: usize,
 }
 #[derive(Args)]
 struct ReproduceArgs {
@@ -128,11 +137,49 @@ struct ReproduceArgs {
     bench: Vec<Benchmark>,
     #[arg(long)]
     model: Option<String>,
+    #[arg(long)]
+    fewshot: bool,
+    #[arg(long)]
+    repeats: Option<usize>,
+    #[arg(long, value_enum, default_value = "ollama")]
+    provider: Provider,
+    #[arg(long)]
+    rerun: bool,
+    #[arg(long)]
+    max_cost_usd: Option<f64>,
+    #[arg(long, default_value = "http://localhost:3000")]
+    webshop_url: String,
+    #[arg(long, default_value = "http://localhost:11434")]
+    ollama_url: String,
+    #[arg(long)]
+    price_in: Option<f64>,
+    #[arg(long)]
+    price_out: Option<f64>,
+    #[arg(long, default_value_t = 16_000)]
+    anthropic_max_tokens: usize,
+    #[arg(long, value_enum, default_value = "low")]
+    effort: Effort,
 }
 #[derive(Args)]
 struct ReportArgs {
+    #[arg(long)]
+    results_root: Option<PathBuf>,
+    #[arg(long)]
+    from_scratch: bool,
+    #[arg(long)]
+    model: Option<String>,
+    #[arg(long, value_delimiter = ',', action = ArgAction::Append)]
+    bench: Vec<Benchmark>,
     #[arg(long, default_value_t = 9)]
     table: usize,
+    #[arg(long)]
+    fewshot: bool,
+    #[arg(long, default_value_t = 10_000)]
+    bootstrap: usize,
+    #[arg(long, default_value_t = 0)]
+    seed: u64,
+    #[arg(long)]
+    x1: bool,
 }
 
 #[tokio::main]
@@ -140,22 +187,12 @@ async fn main() -> anyhow::Result<()> {
     let cli = Cli::parse();
     match cli.command {
         Command::Doctor(args) => doctor(args).await,
-        Command::Run(args) => run(args, cli.scratch).await,
-        Command::Sweep(args) => anyhow::bail!(
-            "sweep belongs to Phase 3; use run for one Phase 1 condition (bench={}, model={})",
-            args.bench.as_str(),
-            args.model.as_deref().unwrap_or(DEFAULT_MODEL)
-        ),
-        Command::Reproduce(args) => anyhow::bail!(
-            "table {} reproduction belongs to Phase 2 or later ({} benchmarks, model={})",
-            args.table,
-            args.bench.len(),
-            args.model.as_deref().unwrap_or(DEFAULT_MODEL)
-        ),
-        Command::Report(args) => anyhow::bail!(
-            "table {} reporting requires completed Phase 2 runs",
-            args.table
-        ),
+        Command::Run(args) => execute_run(args, cli.scratch, &RunControl::default())
+            .await
+            .map(|_| ()),
+        Command::Sweep(args) => sweep(args, cli.scratch).await,
+        Command::Reproduce(args) => reproduce(args, cli.scratch).await,
+        Command::Report(args) => report(args, cli.scratch),
     }
 }
 
@@ -184,6 +221,266 @@ async fn doctor(args: DoctorArgs) -> anyhow::Result<()> {
     Ok(())
 }
 
+fn report(args: ReportArgs, scratch: bool) -> anyhow::Result<()> {
+    let outcome = generate_report(&ReportOptions {
+        results_root: args.results_root.unwrap_or_else(default_results_root),
+        from_scratch: args.from_scratch,
+        model: args.model,
+        benches: args.bench,
+        table: args.table,
+        fewshot: args.fewshot,
+        bootstrap: args.bootstrap,
+        seed: args.seed,
+        x1: args.x1,
+        scratch,
+    })?;
+    print!("{}", outcome.markdown);
+    eprintln!("report run: {}", outcome.run_directory.display());
+    Ok(())
+}
+
+async fn reproduce(args: ReproduceArgs, scratch: bool) -> anyhow::Result<()> {
+    validate_paid_gate(
+        args.provider,
+        args.model.as_deref(),
+        args.max_cost_usd,
+        args.price_in,
+        args.price_out,
+    )?;
+    let model = args
+        .model
+        .clone()
+        .unwrap_or_else(|| DEFAULT_MODEL.to_owned());
+    let results_root = default_results_root();
+    let scan = read_runs(&results_root, scratch)?;
+    let plan = reproduction_plan(
+        &ReproducePlanOptions {
+            table: args.table,
+            benches: args.bench.clone(),
+            model: model.clone(),
+            provider: args.provider,
+            fewshot: args.fewshot,
+            repeats: args.repeats,
+        },
+        &scan.runs,
+    )?;
+    let mut failures = Vec::new();
+    let mut remaining_cost = args.max_cost_usd;
+    for point in plan.points {
+        if point.skip && !args.rerun {
+            println!(
+                "skip bench={} protocol={} repeat_index={} existing_run_uid={}",
+                point.benchmark.as_str(),
+                point.protocol.config_stem(),
+                point.repeat_index,
+                point.existing_run_uid.as_deref().unwrap_or("unknown")
+            );
+            continue;
+        }
+        let run_args = RunArgs {
+            bench: point.benchmark,
+            proto: point.protocol,
+            fewshot: args.fewshot,
+            model: Some(model.clone()),
+            provider: args.provider,
+            prompt_set: None,
+            limit: None,
+            offset: 0,
+            tasks: None,
+            repeat_index: point.repeat_index,
+            max_cost_usd: remaining_cost,
+            webshop_url: args.webshop_url.clone(),
+            ollama_url: args.ollama_url.clone(),
+            price_in: args.price_in,
+            price_out: args.price_out,
+            anthropic_max_tokens: args.anthropic_max_tokens,
+            effort: args.effort,
+            relay_visibility: None,
+            env_between: None,
+            terminal_scope: None,
+            history_action: None,
+            max_tokens: None,
+            executor_rule6: None,
+            fewshot_injection: None,
+        };
+        match execute_run(run_args, scratch, &RunControl::default()).await {
+            Ok(cost) => {
+                if let Some(remaining) = &mut remaining_cost {
+                    *remaining = (*remaining - cost).max(0.0);
+                }
+            }
+            Err(error) => {
+                if let (Some(remaining), Some(failure)) = (
+                    &mut remaining_cost,
+                    error.downcast_ref::<RunExecutionFailure>(),
+                ) {
+                    *remaining = (*remaining - failure.cost_usd).max(0.0);
+                }
+                eprintln!(
+                    "condition failed: bench={} protocol={} repeat_index={}: {error:#}",
+                    point.benchmark.as_str(),
+                    point.protocol.config_stem(),
+                    point.repeat_index
+                );
+                failures.push(format!(
+                    "{}/{}/{}",
+                    point.benchmark.as_str(),
+                    point.protocol.config_stem(),
+                    point.repeat_index
+                ));
+            }
+        }
+    }
+    anyhow::ensure!(
+        failures.is_empty(),
+        "{} reproduce conditions failed: {}",
+        failures.len(),
+        failures.join(", ")
+    );
+    Ok(())
+}
+
+async fn sweep(args: SweepArgs, scratch: bool) -> anyhow::Result<()> {
+    anyhow::ensure!(args.repeats > 0, "--repeats must be positive");
+    let labels = if args.conditions.is_empty() {
+        default_sweep_labels(args.bench)
+            .into_iter()
+            .map(str::to_owned)
+            .collect::<Vec<_>>()
+    } else {
+        args.conditions
+    };
+    let points = labels
+        .iter()
+        .map(|label| sweep_condition(args.bench, label))
+        .collect::<anyhow::Result<Vec<_>>>()?;
+    let model = args.model.unwrap_or_else(|| DEFAULT_MODEL.to_owned());
+    let parent_parameters = serde_json::json!({
+        "benchmark": args.bench,
+        "conditions": labels,
+        "model": model,
+        "repeats": args.repeats,
+    });
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let has_head = std::process::Command::new("git")
+        .args(["rev-parse", "--verify", "HEAD"])
+        .current_dir(root)
+        .output()
+        .is_ok_and(|output| output.status.success());
+    let parent_options = RunOptions::new("yu2026", "sweep")
+        .repo_id("rep-yu2026")
+        .domain("nlp")
+        .repo_root(root)
+        .parameters(&parent_parameters)?
+        .sweep_parent()
+        .scratch(scratch);
+    let parent = Run::start(if has_head {
+        parent_options
+    } else {
+        parent_options.origin(Origin::External)
+    })?;
+    println!("sweep parent: {}", parent.dir().display());
+    let sweep_id = parent
+        .sweep_id()
+        .context("runvault did not assign a sweep_id")?
+        .to_owned();
+    let parent_run_uid = parent.run_uid().to_owned();
+    let total = points.len() * args.repeats;
+    let mut failures = Vec::new();
+    for (point_index, point) in points.into_iter().enumerate() {
+        for repeat_index in 0..args.repeats {
+            let index = point_index * args.repeats + repeat_index;
+            let factors = &point.condition.factors;
+            let label = sweep_label(&point);
+            let run_args = RunArgs {
+                bench: args.bench,
+                proto: point.condition.protocol,
+                fewshot: false,
+                model: Some(model.clone()),
+                provider: Provider::Ollama,
+                prompt_set: None,
+                limit: None,
+                offset: 0,
+                tasks: None,
+                repeat_index,
+                max_cost_usd: None,
+                webshop_url: "http://localhost:3000".to_owned(),
+                ollama_url: "http://localhost:11434".to_owned(),
+                price_in: None,
+                price_out: None,
+                anthropic_max_tokens: 16_000,
+                effort: Effort::Low,
+                relay_visibility: Some(factors.relay_visibility),
+                env_between: Some(factors.env_between),
+                terminal_scope: Some(factors.terminal_scope),
+                history_action: Some(factors.history_action),
+                max_tokens: Some(factors.max_tokens),
+                executor_rule6: Some(factors.executor_rule6),
+                fewshot_injection: Some(factors.fewshot_injection),
+            };
+            let control = RunControl {
+                lineage: Some(Lineage {
+                    sweep_id: Some(sweep_id.clone()),
+                    parent_run_uid: Some(parent_run_uid.clone()),
+                    ..Lineage::default()
+                }),
+                sweep_point: Some((index as u64, total as u64)),
+                label: Some(label),
+            };
+            if let Err(error) = execute_run(run_args, scratch, &control).await {
+                eprintln!(
+                    "sweep point failed: condition={} repeat_index={repeat_index}: {error:#}",
+                    point.label
+                );
+                failures.push(format!("{}:{repeat_index}", point.label));
+            }
+        }
+    }
+    if failures.is_empty() {
+        parent.finish()?;
+        Ok(())
+    } else {
+        parent.fail(
+            "execution",
+            format!(
+                "{} sweep points failed: {}",
+                failures.len(),
+                failures.join(", ")
+            ),
+        )?;
+        anyhow::bail!(
+            "{} sweep points failed: {}",
+            failures.len(),
+            failures.join(", ")
+        )
+    }
+}
+
+fn sweep_label(point: &yu2026::config::SweepCondition) -> String {
+    let factors = serde_json::to_value(&point.condition.factors).unwrap_or_default();
+    let changes = point
+        .changed_factors
+        .iter()
+        .map(|name| {
+            let value = factors
+                .get(*name)
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or("unknown");
+            format!("{name}={value}")
+        })
+        .collect::<Vec<_>>()
+        .join(", ");
+    if changes.is_empty() {
+        point.label.clone()
+    } else {
+        format!("{}: {changes}", point.label)
+    }
+}
+
+fn default_results_root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("results")
+}
+
 fn make_condition(args: &RunArgs) -> Condition {
     let mut value = Condition::official(args.bench, args.proto);
     if let Some(v) = args.relay_visibility {
@@ -210,7 +507,14 @@ fn make_condition(args: &RunArgs) -> Condition {
     value
 }
 
-async fn run(args: RunArgs, scratch: bool) -> anyhow::Result<()> {
+#[derive(Debug, thiserror::Error)]
+#[error("{message}")]
+struct RunExecutionFailure {
+    message: String,
+    cost_usd: f64,
+}
+
+async fn execute_run(args: RunArgs, scratch: bool, control: &RunControl) -> anyhow::Result<f64> {
     validate_paid_gate(
         args.provider,
         args.model.as_deref(),
@@ -298,7 +602,7 @@ async fn run(args: RunArgs, scratch: bool) -> anyhow::Result<()> {
         price_in: args.price_in,
         price_out: args.price_out,
     };
-    let mut recorder = Recorder::start(&parameters, scratch)?;
+    let mut recorder = Recorder::start_with_control(&parameters, scratch, control)?;
     println!("{}", recorder.dir().display());
     let mut runvault_progress = recorder.stage(positions.len());
     let task_progress = ProgressReporter::start(recorder.dir(), positions.len())?;
@@ -443,11 +747,16 @@ async fn run(args: RunArgs, scratch: bool) -> anyhow::Result<()> {
         failure_reason = Some(reason);
     }
     if let Some(reason) = failure_reason {
+        let cost_usd = client.cost_usd();
         let directory = recorder.fail(metrics, "execution", &reason)?;
-        anyhow::bail!(
-            "run failed at {}: partial={partial}: {reason}",
-            directory.display()
-        );
+        return Err(RunExecutionFailure {
+            message: format!(
+                "run failed at {}: partial={partial}: {reason}",
+                directory.display()
+            ),
+            cost_usd,
+        }
+        .into());
     }
     let directory = recorder.finish(metrics, reference)?;
     println!(
@@ -457,7 +766,7 @@ async fn run(args: RunArgs, scratch: bool) -> anyhow::Result<()> {
         mean_reward.map_or_else(|| "null".to_owned(), |value| format!("{value:.6}")),
         client.cost_usd()
     );
-    Ok(())
+    Ok(client.cost_usd())
 }
 
 fn task_id(task: &Task) -> String {

@@ -223,7 +223,7 @@ pub async fn run<C: ChatClient + Send, E: Env + Send, F: FnMut(EpisodeProgress)>
     Ok(finish(env, traces, reports, n_llm_calls))
 }
 
-fn extract_report(content: &str) -> Option<String> {
+pub(crate) fn extract_report(content: &str) -> Option<String> {
     let start = content.find("<report>")? + "<report>".len();
     let end = content[start..].find("</report>")? + start;
     Some(content[start..end].trim().to_owned())

@@ -1,9 +1,14 @@
 pub mod config;
 pub mod env;
 pub mod llm;
+pub mod metrics;
+pub mod plot;
 pub mod progress;
 pub mod prompts;
 pub mod react;
 pub mod record;
+pub mod report;
+pub mod runner;
+pub mod stats;
 pub mod tasks;
 pub mod topology;

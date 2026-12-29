@@ -125,6 +125,7 @@ fn t25_failed_run_omits_success_metrics_and_records_error_episode_progress() {
     assert!(tasks.lines().next().unwrap().contains("n_env_steps"));
     assert!(tasks.lines().next().unwrap().contains("n_llm_calls"));
     assert!(tasks.contains("alfworld-0,execution_error,,,0,2"));
+    assert_eq!(tasks.matches("task_id,status").count(), 1);
 
     let config: serde_json::Value =
         serde_json::from_slice(&std::fs::read(directory.join("config.json")).unwrap()).unwrap();

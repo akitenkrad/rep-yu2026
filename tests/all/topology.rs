@@ -195,6 +195,61 @@ async fn t07_contextflow_swaps_only_role_prompt_and_preserves_history() {
 }
 
 #[tokio::test]
+async fn t27_contextflow_env_between_reset_resets_and_passes_the_fresh_observation() {
+    let config = OfficialConfig::load(
+        yu2026::config::PromptSet::Qwen2_5_7b,
+        Benchmark::Alfworld,
+        Protocol::Contextflow,
+        false,
+    )
+    .unwrap();
+    let mut condition = Condition::official(Benchmark::Alfworld, Protocol::Contextflow);
+    condition.factors.env_between = EnvBetween::Reset;
+    let mut client = ScriptedClient::new(&[
+        "Thought: found\nAction: Subtask Complete\n<report>desk 1</report>",
+        "Thought: execute\nAction: win",
+    ]);
+    let mut env = ScriptedEnv::default();
+    run_episode(&condition, &config, "", 0, &mut client, &mut env)
+        .await
+        .unwrap();
+    assert_eq!(env.resets, 2);
+    assert!(
+        client.requests[1]
+            .messages
+            .last()
+            .unwrap()
+            .content
+            .contains("Observation: Phase complete.\n\nOBS0")
+    );
+}
+
+#[tokio::test]
+async fn contextflow_reset_preserves_the_last_budget_exhaustion_observation() {
+    let mut config = OfficialConfig::load(
+        yu2026::config::PromptSet::Qwen2_5_7b,
+        Benchmark::Alfworld,
+        Protocol::Contextflow,
+        false,
+    )
+    .unwrap();
+    config.topology.roles[0].max_steps = 1;
+    let mut condition = Condition::official(Benchmark::Alfworld, Protocol::Contextflow);
+    condition.factors.env_between = EnvBetween::Reset;
+    let mut client = ScriptedClient::new(&[
+        "Thought: inspect\nAction: go to desk 1",
+        "Thought: execute\nAction: win",
+    ]);
+    let mut env = ScriptedEnv::default();
+    run_episode(&condition, &config, "", 0, &mut client, &mut env)
+        .await
+        .unwrap();
+    assert_eq!(env.resets, 2);
+    let final_history_observation = &client.requests[1].messages[3].content;
+    assert!(final_history_observation.contains("Observation: obs<go to desk 1>\n\nOBS0"));
+}
+
+#[tokio::test]
 async fn t07_mas_separates_histories_and_relay_is_first_step_only() {
     let config = OfficialConfig::load(
         yu2026::config::PromptSet::Qwen2_5_7b,
